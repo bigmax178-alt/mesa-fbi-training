@@ -40,9 +40,11 @@ Deno.serve(async (req: Request) => {
    const authEmail=`${crypto.randomUUID()}@mesa-fbi.example.com`;
    const { data: created, error: ce } = await db.auth.admin.createUser({ email: authEmail, password: body.password, email_confirm: true }); check(ce);
    const userId = created.user!.id;
-   const { error: pe } = await db.from('profiles').insert({ user_id: userId, nickname: body.nickname, auth_email:authEmail, role: invite.role, application_id: invite.application_id });
-   if (pe) { await db.auth.admin.deleteUser(userId); check(pe); }
-   const { error: ue } = await db.from('activation_codes').update({ used_at: new Date().toISOString() }).eq('id', invite.id).is('used_at', null); check(ue);
+   const { error: pe } = await db.rpc('finalize_mesa_activation',{p_invite:invite.id,p_user:userId,p_email:authEmail});
+   if (pe) {
+    if (pe.code) await db.auth.admin.deleteUser(userId);
+    fail(pe.code==='P0001' ? pe.message : 'Не удалось активировать кабинет',409);
+   }
    result = { ok: true };
   } else {
    const jwt = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -50,17 +52,27 @@ Deno.serve(async (req: Request) => {
    const { data: auth, error: ae } = await db.auth.getUser(jwt); if (ae || !auth.user) fail('Сессия истекла', 401);
    const userId = auth.user.id;
    const { data: profile, error: pe } = await db.from('profiles').select('*').eq('user_id', userId).single(); check(pe);
-   const director = profile.role === 'director';
-   if (action.startsWith('admin_') && !director) fail('Только для директора', 403);
-   if (action === 'me') {
+   const staff = ['director','developer','deputy'].includes(profile.role);
+   if (action.startsWith('admin_') && !staff) fail('Нет доступа к управлению',403);
+   if (['complete_lesson','start_exam','submit_exam','request_exam'].includes(action) && profile.role!=='trainee') fail('Только для стажёра',403);
+   if (action === 'admin_leadership') {
+    if (profile.role!=='director') fail('Действие доступно действующему директору',403);
+    const command=body.command;
+    const code=['deputy','confirm'].includes(command) ? newCode() : null;
+    const {data,error}=await db.rpc('manage_leadership',{
+     p_actor:userId,p_action:command,p_nickname:body.nickname??null,
+     p_code_hash:code ? await sha(code) : null,p_step:body.step??null
+    });
+    if(error) fail(error.message,400);
+    result={...data,code:command==='deputy'||data?.confirmations===3 ? code : null};
+   } else if (action === 'me') {
     const { data: progress, error } = await db.from('lesson_progress').select('lesson_number').eq('user_id', userId); check(error);
     const { data: latest } = await db.from('exam_sessions').select('submitted_at,passed').eq('user_id', userId).not('submitted_at','is',null).order('submitted_at',{ ascending:false }).limit(1).maybeSingle();
     result = { nickname: profile.nickname, role: profile.role, passed_at: profile.passed_at, exam_requested_at: profile.exam_requested_at, lessons: progress?.map(x=>x.lesson_number) || [], retry_at: latest && !latest.passed ? new Date(new Date(latest.submitted_at).getTime()+1800000).toISOString() : null };
    } else if (action === 'complete_lesson') {
-    const n = Number(body.lesson); if (director || !Number.isInteger(n) || n < 1 || n > 12) fail('Неверный урок');
+    const n = Number(body.lesson); if (!Number.isInteger(n) || n < 1 || n > 12) fail('Неверный урок');
     const { error } = await db.from('lesson_progress').upsert({ user_id:userId, lesson_number:n }, { onConflict:'user_id,lesson_number', ignoreDuplicates:true }); check(error); result={ok:true};
    } else if (action === 'start_exam') {
-    if (director) fail('Только для стажёра');
     const { count, error: countError } = await db.from('lesson_progress').select('*',{count:'exact',head:true}).eq('user_id',userId); check(countError);
     if (count !== 12) fail('Сначала заверши все 12 уроков');
     const { data: previous } = await db.from('exam_sessions').select('*').eq('user_id',userId).order('started_at',{ascending:false}).limit(1).maybeSingle();
@@ -74,10 +86,9 @@ Deno.serve(async (req: Request) => {
     const { data: questions, error: qe } = await db.from('exam_questions').select('id,lesson_number,question,options').in('id',session.question_ids); check(qe);
     result={session_id:session.id,started_at:session.started_at,questions:session.question_ids.map((id:number)=>questions!.find(q=>q.id===id))};
    } else if (action === 'submit_exam') {
-    if (director) fail('Только для стажёра');
     const { data, error } = await db.rpc('finish_exam',{p_user:userId,p_session:body.session_id,p_answers:body.answers}); if(error) fail(error.message,400); result=data;
    } else if (action === 'request_exam') {
-    if (director || !profile.passed_at) fail('Сначала сдай итоговый тест');
+    if (!profile.passed_at) fail('Сначала сдай итоговый тест');
     if (!profile.exam_requested_at) {
      const {data:changed,error} = await db.from('profiles').update({exam_requested_at:new Date().toISOString()}).eq('user_id',userId).is('exam_requested_at',null).select('user_id'); check(error);
      if(changed?.length){const { error: ne } = await db.from('notifications').insert({kind:'exam_request',message:`${profile.nickname} готов к экзамену`,profile_id:userId}); check(ne);}

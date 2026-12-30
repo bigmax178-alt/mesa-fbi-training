@@ -7,13 +7,18 @@ const val = s => $(s).value.trim();
 const status = (message, error = false) => { const box=$('#status'); box.textContent=message; box.className=`status${error?' error':''}`; box.hidden=false; box.scrollIntoView({block:'nearest'}); };
 const run = async fn => { try { await fn(); } catch(e) { status(e.message,true); } };
 let me, overview, parsed, selectedId, selectedBatchId;
+const staffLabels={director:'Директор',deputy:'Заместитель директора',developer:'Разработчик'};
+
 
 async function refresh() {
  const {data:{session}}=await supabase.auth.getSession();
  if (!session) { me=null; $('#auth').hidden=false; $('#trainee').hidden=true; $('#director').hidden=true; $('#logout').hidden=true; return; }
  me=await api('me'); $('#auth').hidden=true; $('#logout').hidden=false;
- $('#trainee').hidden=me.role!=='trainee'; $('#director').hidden=me.role!=='director';
- if (me.role==='director') await showDirector(); else showTrainee();
+ const staff=Object.hasOwn(staffLabels,me.role);
+ $('#trainee').hidden=staff; $('#director').hidden=!staff;
+ if(staff) await showDirector();
+ else if(me.role==='trainee') showTrainee();
+ else $('#trainee').innerHTML='<div class="card"><h2>Пост передан</h2><p>Кабинет директора теперь доступен преемнику.</p></div>';
 }
 
 $('#login').onclick=()=>run(async()=>{
@@ -58,7 +63,14 @@ async function showDirector() {
  if(!overview.batches.some(x=>x.id===selectedBatchId)) selectedBatchId=active?.id;
  const chosen=overview.batches.find(x=>x.id===selectedBatchId)||active;
  const unread=overview.notifications.filter(x=>!x.read_at);
- $('#director').innerHTML=`<div class="card"><div class="eyebrow">КАБИНЕТ ДИРЕКТОРА · ${esc(me.nickname)}</div><h2>Управление набором <span class="badge">🔔 ${unread.length}</span></h2><div class="grid two"><div><p>Текущий публичный набор: <strong>${active?esc(active.title)+' · '+esc(active.intake_date):'не создан'}</strong></p><label>Набор для работы<select id="batch-select">${overview.batches.map(x=>`<option value="${esc(x.id)}" ${x.id===chosen?.id?'selected':''}>${esc(x.title)} · ${esc(x.intake_date)}${x.active?' · текущий':''}</option>`).join('')}</select></label><button id="new-batch">Начать заполнение нового набора</button><button id="resume-batch" ${chosen?'':'disabled'}>Дозаполнить выбранный набор</button></div><div><label>Дата набора<input id="batch-date" type="date" value="${esc(chosen?.intake_date||new Date().toISOString().slice(0,10))}"></label><label>Название<input id="batch-title" value="${esc(chosen?.title||'Набор стажёров')}"></label><button id="save-batch" ${chosen?'':'disabled'}>Сохранить дату и название</button></div></div></div><div class="card"><h2>Уведомления</h2>${overview.notifications.length?overview.notifications.map(x=>`<div class="item">${x.read_at?'':'● '}${esc(x.message)} <small class="muted">${esc(new Date(x.created_at).toLocaleString('ru-RU'))}</small></div>`).join(''):'<p class="muted">Новых уведомлений нет.</p>'}<button id="read-notifications">Отметить прочитанными</button></div><div class="card" id="application-form"><h2>Заявка с форума</h2><p class="muted">Вставь весь текст заявки. Проверь извлечённые данные и ник перед сохранением.</p><textarea id="raw-application" placeholder="Скопируй сюда таблицу заявки целиком"></textarea><button id="parse-application">Разобрать заявку</button><div id="parse-preview" hidden></div></div><div class="card"><h2>Заявки: ${esc(chosen?.title||'набор не выбран')}</h2><div id="applications-list">${chosen?overview.applications.filter(x=>x.batch_id===chosen.id).map(x=>`<div class="item"><strong>${esc(x.nickname)}</strong> <span class="badge ${esc(x.decision)}">${x.decision==='approved'?'Зачислен':x.decision==='rejected'?'Отказ':'На проверке'}</span><p>${esc(x.application_number||'Без номера')} · ${x.published?'Опубликовано':'Не опубликовано'}</p><button data-edit="${esc(x.id)}">Открыть дело</button></div>`).join('')||'<p class="muted">Заявок пока нет.</p>':'<p class="muted">Создай первый набор.</p>'}</div></div><div id="application-detail"></div><div class="card"><h2>Стажёры</h2>${overview.trainees.map(x=>`<div class="item"><strong>${esc(x.nickname)}</strong><p>${x.passed_at?'Тест сдан':'Тест не сдан'} · ${x.exam_requested_at?'Готов к экзамену':'Записи нет'}</p><button class="danger" data-delete="${esc(x.user_id)}">Удалить профиль</button></div>`).join('')||'<p class="muted">Профилей пока нет.</p>'}</div>`;
+ $('#director').innerHTML=`<div class="card"><div class="eyebrow">${esc(staffLabels[me.role])} · ${esc(me.nickname)}</div><h2>Управление набором <span class="badge">🔔 ${unread.length}</span></h2><div class="grid two"><div><p>Текущий публичный набор: <strong>${active?esc(active.title)+' · '+esc(active.intake_date):'не создан'}</strong></p><label>Набор для работы<select id="batch-select">${overview.batches.map(x=>`<option value="${esc(x.id)}" ${x.id===chosen?.id?'selected':''}>${esc(x.title)} · ${esc(x.intake_date)}${x.active?' · текущий':''}</option>`).join('')}</select></label><button id="new-batch">Начать заполнение нового набора</button><button id="resume-batch" ${chosen?'':'disabled'}>Дозаполнить выбранный набор</button></div><div><label>Дата набора<input id="batch-date" type="date" value="${esc(chosen?.intake_date||new Date().toISOString().slice(0,10))}"></label><label>Название<input id="batch-title" value="${esc(chosen?.title||'Набор стажёров')}"></label><button id="save-batch" ${chosen?'':'disabled'}>Сохранить дату и название</button></div></div></div><div class="card"><h2>Уведомления</h2>${overview.notifications.length?overview.notifications.map(x=>`<div class="item">${x.read_at?'':'● '}${esc(x.message)} <small class="muted">${esc(new Date(x.created_at).toLocaleString('ru-RU'))}</small></div>`).join(''):'<p class="muted">Новых уведомлений нет.</p>'}<button id="read-notifications">Отметить прочитанными</button></div><div class="card" id="application-form"><h2>Заявка с форума</h2><p class="muted">Вставь весь текст заявки. Проверь извлечённые данные и ник перед сохранением.</p><textarea id="raw-application" placeholder="Скопируй сюда таблицу заявки целиком"></textarea><button id="parse-application">Разобрать заявку</button><div id="parse-preview" hidden></div></div><div class="card"><h2>Заявки: ${esc(chosen?.title||'набор не выбран')}</h2><div id="applications-list">${chosen?overview.applications.filter(x=>x.batch_id===chosen.id).map(x=>`<div class="item"><strong>${esc(x.nickname)}</strong> <span class="badge ${esc(x.decision)}">${x.decision==='approved'?'Зачислен':x.decision==='rejected'?'Отказ':'На проверке'}</span><p>${esc(x.application_number||'Без номера')} · ${x.published?'Опубликовано':'Не опубликовано'}</p><button data-edit="${esc(x.id)}">Открыть дело</button></div>`).join('')||'<p class="muted">Заявок пока нет.</p>':'<p class="muted">Создай первый набор.</p>'}</div></div><div id="application-detail"></div><div class="card"><h2>Стажёры</h2>${overview.trainees.map(x=>`<div class="item"><strong>${esc(x.nickname)}</strong><p>${x.passed_at?'Тест сдан':'Тест не сдан'} · ${x.exam_requested_at?'Готов к экзамену':'Записи нет'}</p><button class="danger" data-delete="${esc(x.user_id)}">Удалить профиль</button></div>`).join('')||'<p class="muted">Профилей пока нет.</p>'}</div>`;
+ if(me.role==='director') {
+  const leadership=document.createElement('section');
+  leadership.id='leadership';
+  leadership.className='card';
+  $('#director').prepend(leadership);
+  await renderLeadership();
+ }
  $('#batch-select').onchange=e=>{selectedBatchId=e.target.value;showDirector();};
  $('#new-batch').onclick=()=>run(async()=>{if(!confirm('Новый набор заменит текущий на публичной странице. Старые данные останутся в архиве. Продолжить?'))return;const batch=await api('admin_new_batch',{date:new Date().toISOString().slice(0,10),title:'Набор стажёров'});selectedBatchId=batch.id;await showDirector();});
  $('#resume-batch').onclick=()=>$('#application-form').scrollIntoView({behavior:'smooth'});
@@ -67,6 +79,58 @@ async function showDirector() {
  $('#parse-application').onclick=()=>{parsed=parseApplication($('#raw-application').value);selectedId=null;renderPreview();};
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openApplication(b.dataset.edit));
  document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>run(async()=>{const target=overview.trainees.find(x=>x.user_id===b.dataset.delete);if(!confirm(`Удалить кабинет ${target.nickname} и его прогресс без возможности восстановления?`))return;await api('admin_delete_profile',{user_id:b.dataset.delete});status('Профиль удалён.');await showDirector();}));
+}
+
+async function renderLeadership(invitation) {
+ const command=(command,params={})=>api('admin_leadership',{command,...params});
+ const {transfer,deputies}=await command('status');
+ const box=$('#leadership');
+ box.innerHTML=`<h2>Руководство</h2>
+  <p>Заместители: ${deputies.length ? deputies.map(esc).join(', ') : 'пока нет'}</p>
+  <form id="deputy-form"><label>Игровой ник заместителя <input name="nickname" required autocomplete="off" autocapitalize="off"></label>
+  <button>Пригласить заместителя</button></form>
+  <h3>Передать пост директора</h3>
+  ${transfer ? `<p>Преемник: <strong>${esc(transfer.successor)}</strong></p>
+    ${transfer.confirmations===3 ? '<p>Ожидаем активацию. Пост перейдёт, когда преемник задаст пароль при первом входе.</p>' :
+     `<button id="transfer-confirm" class="danger" disabled>Подтвердить передачу · ${transfer.confirmations+1} из 3</button>
+     <p id="transfer-wait" class="muted">Подожди 5 секунд перед подтверждением.</p>`}
+    <button id="transfer-cancel">Отменить передачу</button>` :
+   `<p>Укажи игровой ник преемника без кабинета. После трёх подтверждений передай ему код первого входа.</p>
+   <form id="transfer-form"><label>Игровой ник преемника <input name="nickname" required autocomplete="off" autocapitalize="off"></label>
+   <button class="danger">Начать передачу</button></form>`}
+  ${invitation ? `<p class="status">Передай лично игроку <strong>${esc(invitation.nickname)}</strong> код первого входа <code>${esc(invitation.code)}</code>. Срок действия — 7 дней.</p>` : ''}`;
+ const bindForm=(id,callback)=>{
+  const form=$(id);
+  if(!form)return;
+  form.onsubmit=event=>{
+   event.preventDefault();
+   const button=form.querySelector('button');
+   button.disabled=true;
+   run(async()=>{try{await callback(form.elements.nickname.value.trim());}finally{button.disabled=false;}});
+  };
+ };
+ bindForm('#deputy-form',async nickname=>{
+  const {code}=await command('deputy',{nickname});
+  await renderLeadership({nickname,code});
+ });
+ bindForm('#transfer-form',async nickname=>{
+  await command('begin',{nickname});
+  await renderLeadership();
+ });
+ const confirmButton=$('#transfer-confirm');
+ if(confirmButton){
+  const wait=$('#transfer-wait');
+  setTimeout(()=>{confirmButton.disabled=false;wait.hidden=true;},5000);
+  confirmButton.onclick=()=>run(async()=>{
+   confirmButton.disabled=true;
+   try{
+    const {code}=await command('confirm',{nickname:transfer.id,step:transfer.confirmations});
+    await renderLeadership(code ? {nickname:transfer.successor,code} : undefined);
+   }finally{confirmButton.disabled=false;}
+  });
+ }
+ const cancel=$('#transfer-cancel');
+ if(cancel)cancel.onclick=()=>run(async()=>{await command('cancel');await renderLeadership();});
 }
 
 function renderPreview(app) {
